@@ -1,0 +1,7 @@
+.env
+management.json
+getting-started-with-zitadel.sh
+
+letsencrypt/*
+data/*
+rustdesk-data/*

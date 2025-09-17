@@ -1,0 +1,124 @@
+services:
+  # --- Reverse Proxy ---
+  npm:
+    image: jc21/nginx-proxy-manager:latest
+    container_name: nginx-proxy-manager
+    restart: unless-stopped
+    ports:
+      - "80:80"    # HTTP
+      - "443:443"  # HTTPS
+      - "81:81"    # Admin UI
+    volumes:
+      - npm-data:/data
+      - npm-letsencrypt:/etc/letsencrypt
+    networks:
+      - services-network
+
+  # --- NetBird VPN (Stable Version) ---
+  netbird-management:
+    # Using a proven stable version that works on Raspberry Pi
+    image: netbirdio/management:v0.24.8
+    container_name: netbird-management
+    restart: unless-stopped
+    depends_on:
+      netbird-db:
+        condition: service_healthy
+    # This stable version is configured purely with environment variables
+    environment:
+      - NB_STORE_DSN=postgres://netbird:${NETBIRD_DB_PASSWORD}@netbird-db:5432/netbird?sslmode=disable
+      - NB_DISABLE_LETSENCRYPT=true
+      - NB_SETUP_KEY_PRE_AUTH_ENABLED=true
+      - NB_DASHBOARD_URL=https://${NETBIRD_DOMAIN}
+    volumes:
+      - netbird-management-data:/var/lib/netbird
+    networks:
+      - services-network
+
+  netbird-signal:
+    image: netbirdio/signal:latest # Signal is stable and can remain on latest
+    container_name: netbird-signal
+    restart: unless-stopped
+    # This stable version does not require complex proxying for the signal service
+    ports:
+      - "3478:3478/udp"
+    environment:
+      - NB_MANAGEMENT_URL=http://netbird-management:80
+    networks:
+      - services-network
+
+  netbird-db:
+    image: postgres:17-alpine
+    container_name: netbird-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=netbird
+      - POSTGRES_PASSWORD=${NETBIRD_DB_PASSWORD}
+      - POSTGRES_DB=netbird
+    volumes:
+      - netbird-db-data:/var/lib/postgresql/data
+    networks:
+      - services-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netbird -d netbird"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # --- Your Other Services ---
+  dynu-client:
+    image: dokeraj/dynu-updater:latest
+    container_name: dynu-client
+    restart: unless-stopped
+    environment:
+      - HOSTNAMES=${DYNU_HOSTNAME}
+      - USERNAME=${DYNU_USER}
+      - PASSWORD=${DYNU_PASS}
+    networks:
+      - services-network
+
+  rustdesk-hbbs:
+    image: rustdesk/rustdesk-server:latest
+    container_name: rustdesk-hbbs
+    restart: unless-stopped
+    network_mode: "host"
+    volumes:
+      - rustdesk-data:/root
+    environment:
+      - ID_SERVER_HOST=${RUSTDESK_DOMAIN}
+    command: hbbs
+
+  rustdesk-hbbr:
+    image: rustdesk/rustdesk-server:latest
+    container_name: rustdesk-hbbr
+    restart: unless-stopped
+    network_mode: "host"
+    volumes:
+      - rustdesk-data:/root
+    command: hbbr
+
+  adguardhome:
+    image: adguard/adguardhome:latest
+    container_name: adguardhome
+    restart: unless-stopped
+    ports:
+      - "53:53/tcp"
+      - "53:53/udp"
+      - "6080:80/tcp"
+    volumes:
+      - adguard-data:/opt/adguardhome/work
+      - adguard-config:/opt/adguardhome/conf
+    networks:
+      - services-network
+
+volumes:
+  npm-data:
+  npm-letsencrypt:
+  netbird-management-data:
+  netbird-db-data:
+  rustdesk-data:
+  adguard-data:
+  adguard-config:
+
+networks:
+  services-network:
+    driver: bridge
